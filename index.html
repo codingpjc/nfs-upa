@@ -211,9 +211,9 @@ tr.inativo{opacity:.45;} tr.hidden-row{display:none;}
     <h2>🤖 Lançamento Inteligente por IA</h2>
     <p class="sub">Arraste o PDF do MedMais e a Nota Fiscal — a IA lê, cruza os dados e lança automaticamente no controle.</p>
     <div class="ia-config-bar">
-      <label>🔑 Chave API DeepSeek:</label>
-      <input type="password" id="api-key" placeholder="sk-..." oninput="salvarApiKey()">
-      <span class="ia-key-hint">Salva localmente · <a href="https://platform.deepseek.com/api_keys" target="_blank">Gerenciar chaves</a></span>
+      <label>🔑 Chave API Gemini:</label>
+      <input type="password" id="api-key" placeholder="AIza..." oninput="salvarApiKey()">
+      <span class="ia-key-hint">Gratuito · <a href="https://aistudio.google.com/apikey" target="_blank">Gerenciar chaves</a></span>
     </div>
     <div class="drop-grid">
       <div class="drop-zone" id="dz-medmais" ondragover="dzOver(event,'medmais')" ondragleave="dzLeave('medmais')" ondrop="dzDrop(event,'medmais')">
@@ -330,7 +330,7 @@ window.addEventListener('load',()=>{
   google.accounts.id.prompt(n=>{if(n.isNotDisplayed()||n.isSkippedMoment())document.getElementById('login-screen').classList.add('show');});
   google.accounts.id.renderButton(document.querySelector('.g_id_signin'),{theme:'outline',size:'large',width:260});
   document.querySelector('.g_id_signin').addEventListener('click',solicitarAccessToken);
-  const k=localStorage.getItem('deepseek_api_key');
+  const k=localStorage.getItem('gemini_api_key');
   if(k)document.getElementById('api-key').value=k;
 });
 function setDriveStatus(e,t){document.getElementById('drive-dot').className='drive-dot '+e;document.getElementById('drive-txt').textContent=t;}
@@ -413,7 +413,7 @@ function migrarSeNecessario(){
   const old=localStorage.getItem('fiscal_nfs_v3'),oldB=localStorage.getItem('fiscal_base_v3');
   if(old)salvar(JSON.parse(old));if(oldB)salvarBase(JSON.parse(oldB));
 }
-function salvarApiKey(){localStorage.setItem('deepseek_api_key',document.getElementById('api-key').value);}
+function salvarApiKey(){localStorage.setItem('gemini_api_key',document.getElementById('api-key').value);}
 
 // ABAS
 function trocarAba(nome){
@@ -596,74 +596,46 @@ function carregarPDF(file,tipo){pdfFiles[tipo]=file;const dz=document.getElement
 function atualizarBtnProcessar(){document.getElementById('btn-processar').disabled=!(pdfFiles.medmais&&pdfFiles.nf&&document.getElementById('api-key').value.trim());}
 document.getElementById('api-key').addEventListener('input',atualizarBtnProcessar);
 // Extrai texto de PDF usando FileReader + PDF.js (texto nativo, sem OCR)
-async function extrairTextoPDF(file){
+async function pdfParaBase64(file){
   return new Promise((res,rej)=>{
-    const reader=new FileReader();
-    reader.onload=async(e)=>{
-      try{
-        // Carrega PDF.js dinamicamente
-        if(!window.pdfjsLib){
-          await new Promise((r,j)=>{
-            const s=document.createElement('script');
-            s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-            s.onload=r;s.onerror=j;document.head.appendChild(s);
-          });
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        }
-        const pdf=await window.pdfjsLib.getDocument({data:e.target.result}).promise;
-        let texto='';
-        for(let i=1;i<=pdf.numPages;i++){
-          const page=await pdf.getPage(i);
-          const content=await page.getTextContent();
-          texto+=content.items.map(item=>item.str).join(' ')+'\n';
-        }
-        res(texto.trim());
-      }catch(err){rej(err);}
-    };
-    reader.onerror=rej;
-    reader.readAsArrayBuffer(file);
+    const r=new FileReader();
+    r.onload=()=>res(r.result.split(',')[1]);
+    r.onerror=rej;
+    r.readAsDataURL(file);
   });
 }
 
-// PROCESSAR IA — DeepSeek
+// PROCESSAR IA — Gemini (PDF nativo, gratuito)
 async function processarIA(){
   const apiKey=document.getElementById('api-key').value.trim();
-  if(!apiKey){toast('Informe a chave API do DeepSeek.','erro');return;}
+  if(!apiKey){toast('Informe a chave API do Gemini.','erro');return;}
   if(!pdfFiles.medmais||!pdfFiles.nf){toast('Carregue os dois PDFs.','erro');return;}
   const btn=document.getElementById('btn-processar'),txt=document.getElementById('btn-proc-txt');
-  btn.disabled=true;txt.innerHTML='<span class="spinner"></span> Lendo PDFs…';
+  btn.disabled=true;txt.innerHTML='<span class="spinner"></span> Analisando com IA…';
   document.getElementById('result-area').innerHTML='';
   try{
-    txt.innerHTML='<span class="spinner"></span> Extraindo texto dos PDFs…';
-    const[textoMed,textoNF]=await Promise.all([extrairTextoPDF(pdfFiles.medmais),extrairTextoPDF(pdfFiles.nf)]);
-    txt.innerHTML='<span class="spinner"></span> Analisando com IA…';
-    const prompt=`Você é um assistente fiscal especializado em notas fiscais brasileiras e sistemas de contas a pagar (MedMais/MedMais Web).
-
-Analise os dois textos abaixo extraídos de PDFs:
-
-=== DOCUMENTO 1: LANÇAMENTO MEDMAIS (Conta a Pagar) ===
-${textoMed}
-
-=== DOCUMENTO 2: NOTA FISCAL ===
-${textoNF}
-
+    const[b64Med,b64NF]=await Promise.all([pdfParaBase64(pdfFiles.medmais),pdfParaBase64(pdfFiles.nf)]);
+    const prompt=`Você é um assistente fiscal especializado em notas fiscais brasileiras e sistemas de contas a pagar (MedMais).
+Analise os dois documentos PDF: o primeiro é um Lançamento Conta a Pagar do MedMais, o segundo é uma Nota Fiscal brasileira (DANFE ou NFS-e).
 Retorne APENAS JSON válido sem nenhum texto adicional, sem markdown, sem explicações:
 {"medmais":{"id_parcela":"número do Id da parcela","fornecedor":"nome do fornecedor","cnpj":"CNPJ apenas números sem pontos traços","doc_ref":"número do Doc./Ref. que é o número da NF","valor":"valor da parcela formato brasileiro","vencimento":"YYYY-MM-DD","descricao":"descrição do serviço","plano_contas":"plano de contas","centro_custo":"centro de custo"},"nf":{"numero":"número da nota fiscal","prestador":"nome do prestador","cnpj_prestador":"CNPJ do prestador apenas números","tomador":"nome do tomador","valor_total":"valor total formato brasileiro","valor_liquido":"valor líquido formato brasileiro","data_emissao":"YYYY-MM-DD","competencia":"MM/YYYY","descricao_servico":"descrição completa do serviço","tipo":"DANFE ou NFS-e"},"validacao":{"nf_bate":true,"cnpj_bate":true,"valor_bate":true}}
-Para validacao: nf_bate = doc_ref do MedMais é igual ao numero da NF; cnpj_bate = CNPJ do prestador é o mesmo nos dois documentos; valor_bate = valor do MedMais é igual ao valor líquido da NF.`;
+Para validacao: nf_bate = doc_ref do MedMais igual ao numero da NF; cnpj_bate = CNPJ do prestador é o mesmo nos dois docs; valor_bate = valor do MedMais igual ao valor líquido da NF.`;
 
-    const resp=await fetch('https://api.deepseek.com/chat/completions',{
+    const resp=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,{
       method:'POST',
-      headers:{'Content-Type':'application/json','Authorization':'Bearer '+apiKey},
+      headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        model:'deepseek-chat',
-        max_tokens:1000,
-        temperature:0,
-        messages:[{role:'user',content:prompt}]
+        contents:[{parts:[
+          {inline_data:{mime_type:'application/pdf',data:b64Med}},
+          {inline_data:{mime_type:'application/pdf',data:b64NF}},
+          {text:prompt}
+        ]}],
+        generationConfig:{temperature:0,maxOutputTokens:1000}
       })
     });
-    if(!resp.ok){const e=await resp.json();throw new Error(e.error?.message||'Erro na API DeepSeek');}
+    if(!resp.ok){const e=await resp.json();throw new Error(e.error?.message||'Erro na API Gemini');}
     const data=await resp.json();
-    const t=data.choices?.[0]?.message?.content||'';
+    const t=data.candidates?.[0]?.content?.parts?.[0]?.text||'';
     const json=JSON.parse(t.replace(/```json|```/g,'').trim());
     exibirResultado(json);
   }catch(e){
